@@ -1,12 +1,33 @@
 // ==UserScript==
 // @name         OSCAR Rx: pediatric antibiotic form warning
 // @namespace    oscar-rx-peds-antibiotics
-// @version      3.0
+// @version      3.1
 // @description  Warns when a patient under 10 is prescribed a common oral antibiotic that is not a liquid, or ciprofloxacin/doxycycline below a set age
 // @match        https://carefiniti.kai-oscar.com/oscar/oscarRx/*
 // @grant        none
 // @run-at       document-idle
 // ==/UserScript==
+
+// @ts-check
+// ^ Editors such as VS Code check this file against the JSDoc types below.
+
+/**
+ * An antibiotic that should be a liquid for young children.
+ * @typedef {Object} Antibiotic
+ * @property {string} label - Name shown in the popup
+ * @property {string} atc - ATC drug code
+ * @property {RegExp} name - Pattern matched against the drug name
+ */
+
+/**
+ * A drug to question below a certain age, whatever its form.
+ * @typedef {Object} AgeCaution
+ * @property {string} label - Short drug name, for reference only
+ * @property {string} atc - ATC drug code
+ * @property {RegExp} name - Pattern matched against the drug name
+ * @property {number} under - Warn if the patient is younger than this, in years
+ * @property {string} why - Reason shown in the popup
+ */
 
 (function () {
   'use strict';
@@ -15,6 +36,7 @@
 
   // Antibiotics to check: matched by drug name OR by ATC code. Add or remove
   // lines as needed. The first match is used, so amox-clav is above amoxicillin.
+  /** @type {Antibiotic[]} */
   const ANTIBIOTICS = [
     { label: 'amoxicillin-clavulanate', atc: 'J01CR02', name: /clavulin|clavulan|\bclav\b|augmentin/i },
     { label: 'amoxicillin',             atc: 'J01CA04', name: /amoxi/i },
@@ -33,6 +55,7 @@
 
   // Separate warning: drugs to question below a certain age, whatever the form
   // (tablet, liquid or IV). Each has its own age limit.
+  /** @type {AgeCaution[]} */
   const AGE_CAUTIONS = [
     { label: 'ciprofloxacin', atc: 'J01MA02', name: /cipro(?!dex|\s*hc\b)/i, under: 18,
       why: 'Fluoroquinolone: risk of joint/cartilage and tendon effects. Usually reserved for specific indications in children.' },
@@ -50,14 +73,18 @@
   const INJECTION = /\b(vial|syringe|inj\w*|intravenous|intramuscular|iv|im)\b/i;
 
   // Pending prescriptions are inserted into #rxText, one <fieldset id="set_NNN"> each.
-  const rxText = document.getElementById('rxText');
-  if (!rxText) return; // some other oscarRx page
+  const rxTextOrNull = document.getElementById('rxText');
+  if (!rxTextOrNull) return; // some other oscarRx page
+  const rxText = rxTextOrNull;
 
-  // Age in years from the header ("Age: 50"), or null if it can't be read.
+  /**
+   * Reads the patient's age from the page header ("Age: 50").
+   * @returns {number | null} Age in years, or null if it can't be read
+   */
   function getAge() {
     for (const b of document.querySelectorAll('b')) {
       if (b.textContent.trim() !== 'Age:') continue;
-      const text = b.nextSibling ? b.nextSibling.textContent : '';
+      const text = (b.nextSibling && b.nextSibling.textContent) || '';
       const m = text.match(/(\d+(?:\.\d+)?)\s*([a-z]*)/i);
       if (!m) return null;
       const n = parseFloat(m[1]);
@@ -70,9 +97,15 @@
     return null;
   }
 
-  // The "Drug Form:" value. Only this part of the box is read, because the
-  // Rx Status dropdown contains "Suspended", which would look like "susp".
+  /**
+   * Reads the "Drug Form:" value of one pending prescription. Only this part of
+   * the box is read, because the Rx Status dropdown contains "Suspended", which
+   * would look like "susp".
+   * @param {Element} box - The prescription's fieldset
+   * @returns {string} The drug form, or '' if not found
+   */
   function getDrugForm(box) {
+    /** @type {HTMLSelectElement | null} */
     const select = box.querySelector('select[name^="drugForm"]');
     if (select) {
       const opt = select.options[select.selectedIndex];
@@ -82,26 +115,40 @@
     return m ? m[1].trim() : '';
   }
 
-  const warned = new Set(); // so each drug warns once, not on every page update
+  /**
+   * Drugs already warned about, so each warns once, not on every page update.
+   * @type {Set<string>}
+   */
+  const warned = new Set();
 
+  /**
+   * Checks every pending prescription and shows a popup for any new problems.
+   * @returns {void}
+   */
   function check() {
     const age = getAge();
+    /** @param {number} limit - Age in years */
     const tooYoung = (limit) => age === null || age < limit; // unreadable age: warn anyway
     const ageText = age === null
       ? 'Could not read the patient\'s age. Please check it.'
       : 'Patient age: ' + (age < 2 ? 'under 2' : Math.floor(age));
+    /** @type {string[]} */
     const notLiquid = [];
+    /** @type {string[]} */
     const ageCautions = [];
 
     for (const box of rxText.querySelectorAll('fieldset[id^="set_"]')) {
+      /** @type {HTMLInputElement | null} */
       const nameInput = box.querySelector('input[id^="drugName_"]');
       if (!nameInput) continue;
       const name = nameInput.value.trim();
+      /** @type {HTMLInputElement | null} */
       const atc = box.querySelector('input[name="atcCode"]');
       const atcCode = atc ? atc.value.trim() : '';
       const nameAndForm = name + ' ' + getDrugForm(box);
       if (TOPICAL.test(nameAndForm)) continue;
 
+      /** @param {Antibiotic | AgeCaution} d */
       const matches = (d) => d.name.test(name) || d.atc === atcCode;
       const needsLiquid = ANTIBIOTICS.find(matches);
       const caution = AGE_CAUTIONS.find(matches);
@@ -131,8 +178,13 @@
     }
   }
 
-  // Wait briefly so the page finishes inserting the drug before the popup blocks it.
+  /** @type {number | undefined} */
   let timer;
+  /**
+   * Runs check() after a brief wait, so the page finishes inserting the drug
+   * before the popup blocks it.
+   * @returns {void}
+   */
   function scheduleCheck() {
     clearTimeout(timer);
     timer = setTimeout(check, 200);
