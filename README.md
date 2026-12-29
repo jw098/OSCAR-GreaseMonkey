@@ -98,6 +98,16 @@ When the prescription print window pops up, Alt+1 to 'Print & Paste into EMR'. A
 
 When closing the Medications page, a pop-up confirmation dialog will appear if there are medications pending submission.
 
+## Medications_PediatricAntibioticWarning
+
+Within Medications, a pop-up warning when:
+
+- the patient is under 10 and a common oral antibiotic (e.g. amoxicillin, Clavulin, Keflex, azithromycin) is added that is not a liquid/suspension.
+
+- ciprofloxacin (under 18) or doxycycline (under 8) is added, in any oral or IV form.
+
+It only warns, and does not block saving. The age limits and the list of antibiotics can be edited at the top of the script. For other OSCAR sites, edit the `@match` line.
+
 ## Schedule_KeyboardShortcuts
 
 Within the Schedule page: Alt+1 opens the e-chart for the next patient. i.e. the first patient that is not Billed, not Signed, not No show, and not Cancelled.
